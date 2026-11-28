@@ -51,6 +51,6 @@
     "minimatch": "^3.1.4"
   },
   "optionalDependencies": {
-    "@stone-wpp/ofc": "github:dylan-Modz/stone-wpp-ofc#d7e43456c1a993eaa4f565c72f4b87b28808f3e1"
+    "@stone-wpp/ofc": "1.0.7"
   }
 }

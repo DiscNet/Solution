@@ -1,6 +1,6 @@
 # Stone WPP experimental no Solution
 
-O Baileys oficial permanece o padrão. Stone WPP 1.0.7 é opcional, fixado no mesmo commit usado pelo Tokito V10. Não há troca automática de backend nem reaproveitamento automático da autenticação.
+O Baileys oficial permanece o padrão. Stone WPP 1.0.7 é opcional, fixado na versão publicada 1.0.7 no npm (mesma versão declarada pela revisão usada pelo Tokito V10; a equivalência exata do pacote com o commit não foi verificada). Não há troca automática de backend nem reaproveitamento automático da autenticação.
 
 ## Validar antes de ativar
 
@@ -39,3 +39,5 @@ Não publique arquivos de autenticação em repositórios. Revogue sessões expo
 ## Ajustes de compatibilidade com Tokito
 
 O perfil Web é usado no primeiro pareamento e o Android na sessão registrada (STONE_WHATSAPP_TYPE=business para perfil Business). O PlayCall resolve LID para telefone real antes de iniciar, observa estados de encerramento/timeout e só carrega áudio no estado conectado. O Railway pode restaurar a sessão exclusiva do Stone via STONE_AUTH_INFO_B64, como variável privada; nunca publique esse valor. Em caso de falha, use o modo Baileys sem mudar a sessão original.
+
+A instalação da Stone usa o registro npm, não uma clonagem Git. Caso o npm ignore uma falha opcional, execute npm install --include=optional --foreground-scripts --loglevel=verbose e npm run check:stone.
