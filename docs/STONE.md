@@ -25,9 +25,10 @@ A sessão nova é separada. O supervisor e o atualizador continuam sendo usados;
 - .linkchamada audio|video — cria link.
 - .anticall 1/0 — recusa chamadas privadas de não proprietários, desativado por padrão.
 - .call — solicita chamada de voz somente para o dono que executou o comando.
-- .endcall — encerra a chamada iniciada por .call.
+- .playcall música ou link — carrega áudio autorizado, depois do atendimento, na chamada para o próprio dono. Requer FFmpeg e suporte audioFiles. Limite de áudio de 10 minutos.
+- .endcall — encerra a chamada iniciada por .call ou .playcall.
 
-A API conn.calls também expõe acceptCall, loadAudio, startCall e outras operações quando o motor está disponível. Não há PlayCall ou chamada em grupo habilitados por padrão. As capacidades são experimentais e não comprovam que o WhatsApp aceitou a ligação. Não há testes de ligação real neste PR.
+A API conn.calls também expõe acceptCall, loadAudio, startCall e outras operações quando o motor está disponível. PlayCall está disponível apenas no modo Stone, para o dono no privado. Chamadas em grupo e atendimento automático não foram habilitados. As capacidades são experimentais e não comprovam que o WhatsApp aceitou a ligação. Não há testes de ligação real neste PR.
 
 ## Rollback
 

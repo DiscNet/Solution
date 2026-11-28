@@ -25,6 +25,7 @@ const { createReconnectController } = require("../eventos/reconnect");
 const { registerMessagesEvent } = require("../eventos/messages");
 const { registerGroupEvents } = require("../eventos/groups");
 const { registerCallEvents } = require("../eventos/calls");
+const { disposeCallSession } = require("../MÓDULOS/functions/callSession");
 const { createRestartAnnouncer } = require("../MÓDULOS/functions/restartAnnouncement");
 const { handlePrivateInbox } = require("../eventos/privateInbox");
 const contactNameCache = require("../MÓDULOS/functions/contactNameCache");
@@ -252,7 +253,7 @@ async function sendCommandNotFoundMessage(conn, from, cmdName, senderNumber, sug
     pushName = msg.pushName || msg.key?.pushName || msg.notify || "Usuário";
   }
   if (pushName === "Usuário" && msg?.key?.remoteJid) {
-    const contact = await conn.contactFetchWait(msg.key.remoteJid).catch(() => null);
+    const contact = await conn.contactFetchWait?.(msg.key.remoteJid)?.catch(() => null);
     if (contact && contact.notify) pushName = contact.notify;
   }
   let sugestaoTexto = sugestao ? `\n┃𖤐𝆺𝅥˚ —̳͟͞͞ 🧊ິ̸𝚂𝚎𝚖𝚊𝚕𝚑𝚊𝚗𝚌̧𝚊: ${prefix}${sugestao}` : "";
@@ -441,6 +442,7 @@ async function startBot() {
   isStarting = true;
   try {
     if (conn) {
+      await disposeCallSession(conn);
       try { conn.calls?.destroy?.(); } catch (_) {}
       try { conn.ev.removeAllListeners(); } catch (_) {}
       conn = null;

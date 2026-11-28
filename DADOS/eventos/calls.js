@@ -6,7 +6,8 @@ const { isOwner } = require("../MÓDULOS/functions/permissions");
 function registerCallEvents(conn) {
   const seen = new Map();
   conn.ev.on("call", async calls => {
-    if (!state.globalSettings().anticall || !Array.isArray(calls)) return;
+    if (!Array.isArray(calls)) return;
+    try { if (!state.globalSettings().anticall) return; } catch (_) { return; }
     const now = Date.now();
     for (const [id, expiry] of seen) if (expiry <= now) seen.delete(id);
     for (const call of calls) {

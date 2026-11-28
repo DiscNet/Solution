@@ -2,8 +2,7 @@
 const { backendName } = require("../../../core/waBackend");
 const state = require("../../functions/adminState");
 const { isOwner } = require("../../functions/permissions");
-const locks = new WeakSet();
-const active = new WeakMap();
+const { enable, startOwnerCall, endOwnerCall } = require("../../functions/callSession");
 
 function command(name, usage, description, handler) {
   return {
@@ -19,11 +18,6 @@ function command(name, usage, description, handler) {
       }
     }
   };
-}
-
-async function enable(conn) {
-  if (!conn.calls || typeof conn.calls.enableVoip !== "function") throw new Error("Stone indisponível");
-  return conn.calls.enableVoip({ maxConcurrentCalls: 1 });
 }
 
 function peer(msg, from) {
@@ -61,32 +55,19 @@ module.exports = [
   }),
   command("call", "call", "Inicia chamada de áudio para o próprio dono, no privado.", async ({ conn, msg, from, reply }) => {
     if (!conn.calls) return reply("Ative o backend Stone para realizar chamadas.");
-    if (locks.has(conn) || active.has(conn)) return reply("Já existe uma chamada em andamento.");
-    locks.add(conn);
-    let listener;
-    try {
-      const caps = await enable(conn);
-      if (!caps.startCall) return reply("Motor de chamada indisponível.");
-      const id = await conn.calls.startCall({ peerJid: peer(msg, from), isVideo: false });
-      active.set(conn, id);
-      listener = event => {
-        if (String(event?.callId || event?.id) !== String(id)) return;
-        if (event.status === "ended" || event.stateData?.state === "ended") {
-          active.delete(conn);
-          conn.calls.off("state", listener);
-        }
-      };
-      conn.calls.on("state", listener);
-      const current = conn.calls.getCall?.(id);
-      if (current) listener(current);
-      await reply("Solicitação de chamada enviada. A conexão depende do WhatsApp.");
-    } finally { locks.delete(conn); }
+    await startOwnerCall(conn, peer(msg, from));
+    await reply("Solicitação de chamada enviada. A conexão depende do WhatsApp.");
   }),
-  command("endcall", "endcall", "Encerra a chamada iniciada pelo comando call.", async ({ conn, reply }) => {
-    const id = active.get(conn);
-    if (!id || !conn.calls) return reply("Nenhuma chamada iniciada pelo comando.");
-    await conn.calls.endCall(id);
-    active.delete(conn);
+  command("playcall", "playcall música ou link", "Reproduz áudio autorizado na chamada privada do próprio dono.", async ({ conn, msg, args, from, reply }) => {
+    const input = args.join(" ").trim();
+    if (!input) return reply("Uso: .playcall música ou link (somente áudio que você tem direito de reproduzir)");
+    if (!conn.calls) return reply("Ative o backend Stone para reproduzir áudio em chamada.");
+    const { prepareCallAudio } = require("../../functions/callAudio");
+    await startOwnerCall(conn, peer(msg, from), { prepareAudio: () => prepareCallAudio(input), notify: reply });
+    await reply("Solicitação de chamada enviada. O áudio será carregado após o atendimento.");
+  }),
+  command("endcall", "endcall", "Encerra a chamada iniciada por call ou playcall.", async ({ conn, reply }) => {
+    if (!await endOwnerCall(conn)) return reply("Nenhuma chamada iniciada pelo comando.");
     await reply("Encerramento solicitado.");
   })
 ];
