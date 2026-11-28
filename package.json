@@ -16,7 +16,9 @@
     "test:ascii": "node --test DADOS/tests/ascii.test.js DADOS/tests/asciiText.test.js",
     "test:logs": "node --test DADOS/tests/terminalLogger.test.js DADOS/tests/runtimeCompat.test.js",
     "test:data": "node --test DADOS/tests/dataPaths.test.js",
-    "test:messages": "node --test DADOS/tests/messages.test.js"
+    "test:messages": "node --test DADOS/tests/messages.test.js",
+    "test:stone": "node --test DADOS/tests/stoneBackend.test.js DADOS/tests/callSession.test.js",
+    "check:stone": "node DADOS/core/checkStone.js"
   },
   "engines": {
     "node": ">=22.22.2"
@@ -47,5 +49,8 @@
       "axios": "^1.19.0"
     },
     "minimatch": "^3.1.4"
+  },
+  "optionalDependencies": {
+    "@stone-wpp/ofc": "github:dylan-Modz/stone-wpp-ofc#d7e43456c1a993eaa4f565c72f4b87b28808f3e1"
   }
 }
