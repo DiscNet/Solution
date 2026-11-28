@@ -2,7 +2,9 @@ process.chdir(__dirname);
 require('./MÓDULOS/functions/runtimeCompat').applyRuntimeEnvironment();
 require('./MÓDULOS/functions/terminalLogger').installOutputEffects();
 // conect.js
-const { default: makeWASocket, useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason, makeCacheableSignalKeyStore } = require("@whiskeysockets/baileys");
+const waBackend = require("./core/waBackend");
+waBackend.installBackend();
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, makeCacheableSignalKeyStore } = waBackend.getLibrary();
 const pino = require("pino");
 const readline = require("readline");
 const NodeCache = require("node-cache");
@@ -29,7 +31,7 @@ async function conectar() {
 
   try {
     const { state, saveCreds } = await useMultiFileAuthState(authDir);
-    const { version } = await fetchLatestBaileysVersion();
+    const { version } = await waBackend.fetchConnectionVersion();
     const msgRetryCounterCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false });
 
     const conn = makeWASocket({

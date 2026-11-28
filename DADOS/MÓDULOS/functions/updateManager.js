@@ -12,7 +12,7 @@ const MAX_UPDATE_BYTES = 100 * 1024 * 1024;
 const PROTECTED = [
   '.git/', 'node_modules/', '.update/', '.env', '.env.*', '.npmrc',
   'bridge.toml', 'DADOS/database/', 'DADOS/conexão/bot_auth/',
-  'DADOS/conexao/bot_auth/', 'DADOS/conexão/auth_info/', 'auth_info/', 'bot_auth/',
+  'DADOS/conexao/bot_auth/', 'DADOS/conexão/bot_auth_stone/', 'DADOS/conexao/bot_auth_stone/', 'DADOS/conexão/auth_info/', 'auth_info/', 'bot_auth/',
   'DADOS/config/config.js', 'DADOS/temp/', 'DADOS/logs/', 'logs/', '.cache/'
 ];
 

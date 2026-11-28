@@ -1,11 +1,13 @@
 // index.js
+const waBackend = require("./waBackend");
+waBackend.installBackend();
 const {
   default: makeWASocket,
   useMultiFileAuthState,
   makeCacheableSignalKeyStore,
   DisconnectReason,
   Browsers
-} = require("@whiskeysockets/baileys");
+} = waBackend.getLibrary();
 const NodeCache = require("node-cache");
 const pino = require("pino");
 const fs = require("fs");
@@ -22,6 +24,7 @@ const { registerConnectionEvents } = require("../eventos/connection");
 const { createReconnectController } = require("../eventos/reconnect");
 const { registerMessagesEvent } = require("../eventos/messages");
 const { registerGroupEvents } = require("../eventos/groups");
+const { registerCallEvents } = require("../eventos/calls");
 const { createRestartAnnouncer } = require("../MÓDULOS/functions/restartAnnouncement");
 const { handlePrivateInbox } = require("../eventos/privateInbox");
 const contactNameCache = require("../MÓDULOS/functions/contactNameCache");
@@ -438,6 +441,7 @@ async function startBot() {
   isStarting = true;
   try {
     if (conn) {
+      try { conn.calls?.destroy?.(); } catch (_) {}
       try { conn.ev.removeAllListeners(); } catch (_) {}
       conn = null;
     }
@@ -472,6 +476,7 @@ async function startBot() {
   });
 
   installMessageDefaults(conn);
+  registerCallEvents(conn);
 
   registerConnectionEvents(conn, {
     saveCreds,
