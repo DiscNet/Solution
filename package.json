@@ -17,7 +17,7 @@
     "test:logs": "node --test DADOS/tests/terminalLogger.test.js DADOS/tests/runtimeCompat.test.js",
     "test:data": "node --test DADOS/tests/dataPaths.test.js",
     "test:messages": "node --test DADOS/tests/messages.test.js",
-    "test:stone": "node --test DADOS/tests/stoneBackend.test.js DADOS/tests/callSession.test.js",
+    "test:stone": "node --test DADOS/tests/stoneBackend.test.js DADOS/tests/callSession.test.js DADOS/tests/callQuotedAudio.test.js",
     "check:stone": "node DADOS/core/checkStone.js"
   },
   "engines": {

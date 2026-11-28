@@ -3,6 +3,7 @@ const { backendName } = require("../../../core/waBackend");
 const state = require("../../functions/adminState");
 const { isOwner } = require("../../functions/permissions");
 const { enable, startOwnerCall, endOwnerCall } = require("../../functions/callSession");
+const { quotedAudioSource } = require("../../functions/callQuotedAudio");
 
 function command(name, usage, description, handler) {
   return {
@@ -15,7 +16,7 @@ function command(name, usage, description, handler) {
       catch (error) {
         console.warn("[CALL]", error?.code || "Falha na operação");
         const detail = error?.message;
-      const known = ["Não foi possível resolver o telefone do dono (LID).", "Não é possível ligar para a própria conta do bot.", "Já existe chamada em preparação ou ativa", "VoIP indisponível"];
+      const known = ["Não foi possível resolver o telefone do dono (LID).", "Não é possível ligar para a própria conta do bot.", "Já existe chamada em preparação ou ativa", "VoIP indisponível", "Áudio acima do limite de 80 MB.", "O áudio respondido está vazio.", "Não foi possível baixar o áudio respondido. Tente reenviá-lo."];
       await reply(known.includes(detail) ? detail : "Não foi possível concluir a operação de chamada. Consulte .callstatus.");
       }
     }
@@ -77,12 +78,17 @@ module.exports = [
     await startOwnerCall(conn, await peer(conn, msg, from), { notify: reply });
     await reply("Solicitação de chamada enviada. A conexão depende do WhatsApp.");
   }),
-  command("playcall", "playcall música ou link", "Reproduz áudio autorizado na chamada privada do próprio dono.", async ({ conn, msg, args, from, reply }) => {
+  command("playcall", "playcall [música ou link] (ou responda a um áudio)", "Reproduz áudio autorizado, inclusive mensagem de voz respondida, na chamada privada do próprio dono.", async ({ conn, msg, args, from, reply }) => {
     const input = args.join(" ").trim();
-    if (!input) return reply("Uso: .playcall música ou link (somente áudio que você tem direito de reproduzir)");
+    // Com argumentos, mantém a busca anterior; sem argumentos usa o áudio respondido.
+    const quoted = input ? null : quotedAudioSource(msg);
+    if (!input && !quoted) return reply("Uso: .playcall música ou link, ou responda a um áudio com .playcall.");
     if (!conn.calls) return reply("Ative o backend Stone para reproduzir áudio em chamada.");
-    const { prepareCallAudio } = require("../../functions/callAudio");
-    await startOwnerCall(conn, await peer(conn, msg, from), { prepareAudio: () => prepareCallAudio(input), notify: reply });
+    const { prepareCallAudio, prepareQuotedCallAudio } = require("../../functions/callAudio");
+    await startOwnerCall(conn, await peer(conn, msg, from), {
+      prepareAudio: () => quoted ? prepareQuotedCallAudio(quoted) : prepareCallAudio(input),
+      notify: reply
+    });
     await reply("Solicitação de chamada enviada. O áudio será carregado após o atendimento.");
   }),
   command("endcall", "endcall", "Encerra a chamada iniciada por call ou playcall.", async ({ conn, reply }) => {
