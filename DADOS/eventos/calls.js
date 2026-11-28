@@ -19,7 +19,9 @@ function registerCallEvents(conn) {
       if (seen.size >= 256) seen.delete(seen.keys().next().value);
       seen.set(call.id, now + 60000);
       try {
-        await conn.rejectCall(call.id, from);
+        // O Stone coordena a recusa no motor ativo, quando disponível.
+        if (typeof conn.calls?.rejectCall === "function") await conn.calls.rejectCall(call.id);
+        else await conn.rejectCall(call.id, from);
       } catch (error) {
         console.warn("[ANTICALL]", error?.code || "Falha ao recusar chamada");
       }

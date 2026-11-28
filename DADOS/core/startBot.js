@@ -445,6 +445,9 @@ async function startBot() {
       await disposeCallSession(conn);
       try { conn.calls?.destroy?.(); } catch (_) {}
       try { conn.ev.removeAllListeners(); } catch (_) {}
+      if (waBackend.backendName() === "stone") {
+        try { conn.end?.(new Error("Substituindo conexão Stone")); } catch (_) {}
+      }
       conn = null;
     }
 
@@ -474,7 +477,8 @@ async function startBot() {
     shouldSyncHistoryMessage: () => false,
     markOnlineOnConnect: false,
     generateHighQualityLinkPreview: false,
-    logger: baileysLogger
+    logger: baileysLogger,
+    ...waBackend.socketOptions({ registered: state.creds.registered })
   });
 
   installMessageDefaults(conn);

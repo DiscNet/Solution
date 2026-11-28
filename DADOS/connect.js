@@ -47,9 +47,12 @@ async function conectar() {
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 60000,
       keepAliveIntervalMs: 30000,
-      printQRInTerminal: false
+      printQRInTerminal: false,
+      ...waBackend.socketOptions({ registered: state.creds.registered })
     });
 
+    // Registre a persistência antes de pedir o código de pareamento.
+    conn.ev.on("creds.update", saveCreds);
     if (!state.creds.registered) {
       console.clear();
       console.log(banner);
@@ -73,7 +76,6 @@ async function conectar() {
       console.log(`${cores.branco}WhatsApp > Aparelhos conectados > Conectar aparelho${cores.reset}`);
     }
 
-    conn.ev.on("creds.update", saveCreds);
     conn.ev.on("connection.update", ({ connection, qr, lastDisconnect }) => {
       if (qr) {
         console.clear();

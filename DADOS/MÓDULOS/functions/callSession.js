@@ -25,8 +25,11 @@ function disposeCallSession(conn) {
 }
 async function handleState(session, event) {
   if (session.closed || !session.id || String(event?.callId || event?.id) !== String(session.id)) return;
-  const status = event.stateData?.state || event.status;
-  if (["ended", "rejected", "terminated", "failed"].includes(status)) return release(session);
+  const status = String(event.stateData?.state || event.status || "").toLowerCase();
+  if (["ended", "terminate", "terminated", "reject", "rejected", "declined", "timeout", "failed"].includes(status)) {
+    notify(session, "Chamada finalizada.");
+    return release(session);
+  }
   if (!connectedStates.has(status) || !session.audio || session.loading || session.loaded) return;
   session.loading = true;
   try {
@@ -61,7 +64,7 @@ async function startOwnerCall(conn, peerJid, { prepareAudio, notify: onNotify } 
     if (current) await handleState(session, current);
     return session.id;
   } catch (error) {
-    if (session.id && !session.closed) {
+    if (session.id) {
       try { await conn.calls.endCall(session.id); } catch (_) {}
     }
     await release(session);

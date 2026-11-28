@@ -57,3 +57,12 @@ test("endcall solicita encerramento e permite nova chamada", async () => {
   await startOwnerCall(conn, "123@s.whatsapp.net");
   await disposeCallSession(conn);
 });
+
+test("estado timeout encerra a sessão como no Tokito", async () => {
+  const { conn, calls } = fixture();
+  await startOwnerCall(conn, "123@s.whatsapp.net");
+  calls.emit("state", { callId: "call-1", status: "timeout" });
+  await tick();
+  assert.equal(calls.listenerCount("state"), 0);
+  assert.equal(await endOwnerCall(conn), false);
+});

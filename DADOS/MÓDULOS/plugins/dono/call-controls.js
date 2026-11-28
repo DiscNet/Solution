@@ -14,15 +14,32 @@ function command(name, usage, description, handler) {
       try { await handler({ conn, msg, args, from, reply }); }
       catch (error) {
         console.warn("[CALL]", error?.code || "Falha na operação");
-        await reply("Não foi possível concluir a operação de chamada. Consulte .callstatus.");
+        const detail = error?.message;
+      const known = ["Não foi possível resolver o telefone do dono (LID).", "Não é possível ligar para a própria conta do bot.", "Já existe chamada em preparação ou ativa", "VoIP indisponível"];
+      await reply(known.includes(detail) ? detail : "Não foi possível concluir a operação de chamada. Consulte .callstatus.");
       }
     }
   };
 }
 
-function peer(msg, from) {
-  const alt = msg?.key?.remoteJidAlt;
-  return typeof alt === "string" && alt.endsWith("@s.whatsapp.net") ? alt : from;
+function normalizeJid(value) {
+  return String(value || "").trim().replace(/:\d+(?=@)/, "");
+}
+async function peer(conn, msg, from) {
+  const ids = [msg?.key?.remoteJidAlt, msg?.key?.remoteJid, from].map(normalizeJid);
+  let pn = ids.find(id => /^\d+@s\.whatsapp\.net$/.test(id));
+  if (!pn) {
+    const map = conn.signalRepository?.lidMapping;
+    for (const id of ids.filter(id => /^\d+@lid$/.test(id))) {
+      try {
+        const found = normalizeJid(await map?.getPNForLID?.(id));
+        if (/^\d+@s\.whatsapp\.net$/.test(found)) { pn = found; break; }
+      } catch (_) {}
+    }
+  }
+  if (!pn) throw new Error("Não foi possível resolver o telefone do dono (LID).");
+  if ([conn.user?.id, conn.user?.lid].map(normalizeJid).includes(pn)) throw new Error("Não é possível ligar para a própria conta do bot.");
+  return pn;
 }
 
 module.exports = [
@@ -34,6 +51,8 @@ module.exports = [
       "Iniciar: " + (caps.startCall ? "disponível" : "indisponível"),
       "Atender: " + (caps.acceptCall ? "disponível" : "indisponível"),
       "Áudio: " + (caps.audioFiles ? "disponível" : "indisponível"),
+      "Transporte: " + (status.transport || "não inicializado"),
+      "Erro VoIP: " + (status.error?.code || "nenhum"),
       "Link: " + (typeof conn.createCallLink === "function" ? "disponível" : "indisponível"),
       "AntiCall: " + (state.globalSettings().anticall ? "ativado" : "desativado"),
       "VoIP experimental; disponibilidade não comprova conexão."].join("\n"));
@@ -55,7 +74,7 @@ module.exports = [
   }),
   command("call", "call", "Inicia chamada de áudio para o próprio dono, no privado.", async ({ conn, msg, from, reply }) => {
     if (!conn.calls) return reply("Ative o backend Stone para realizar chamadas.");
-    await startOwnerCall(conn, peer(msg, from));
+    await startOwnerCall(conn, await peer(conn, msg, from), { notify: reply });
     await reply("Solicitação de chamada enviada. A conexão depende do WhatsApp.");
   }),
   command("playcall", "playcall música ou link", "Reproduz áudio autorizado na chamada privada do próprio dono.", async ({ conn, msg, args, from, reply }) => {
@@ -63,7 +82,7 @@ module.exports = [
     if (!input) return reply("Uso: .playcall música ou link (somente áudio que você tem direito de reproduzir)");
     if (!conn.calls) return reply("Ative o backend Stone para reproduzir áudio em chamada.");
     const { prepareCallAudio } = require("../../functions/callAudio");
-    await startOwnerCall(conn, peer(msg, from), { prepareAudio: () => prepareCallAudio(input), notify: reply });
+    await startOwnerCall(conn, await peer(conn, msg, from), { prepareAudio: () => prepareCallAudio(input), notify: reply });
     await reply("Solicitação de chamada enviada. O áudio será carregado após o atendimento.");
   }),
   command("endcall", "endcall", "Encerra a chamada iniciada por call ou playcall.", async ({ conn, reply }) => {

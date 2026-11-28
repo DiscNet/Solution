@@ -35,3 +35,7 @@ A API conn.calls também expõe acceptCall, loadAudio, startCall e outras opera�
 Pare o processo; remova SOLUTION_WA_BACKEND ou defina SOLUTION_WA_BACKEND=baileys e rode npm start. O caminho antigo da sessão não é alterado pelo modo Stone. Se npm não conseguir instalar a dependência opcional, o modo oficial continua disponível.
 
 Não publique arquivos de autenticação em repositórios. Revogue sessões expostas e use armazenamento persistente privado.
+
+## Ajustes de compatibilidade com Tokito
+
+O perfil Web é usado no primeiro pareamento e o Android na sessão registrada (STONE_WHATSAPP_TYPE=business para perfil Business). O PlayCall resolve LID para telefone real antes de iniciar, observa estados de encerramento/timeout e só carrega áudio no estado conectado. O Railway pode restaurar a sessão exclusiva do Stone via STONE_AUTH_INFO_B64, como variável privada; nunca publique esse valor. Em caso de falha, use o modo Baileys sem mudar a sessão original.

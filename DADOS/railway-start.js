@@ -33,7 +33,7 @@ function isDirEmpty(dir) {
 }
 
 function restoreAuthFromEnv(destination) {
-  const encoded = process.env.AUTH_INFO_B64;
+  const encoded = stoneMode ? process.env.STONE_AUTH_INFO_B64 : process.env.AUTH_INFO_B64;
   if (!encoded) return false;
 
   try {
@@ -73,7 +73,11 @@ function restoreAuthFromEnv(destination) {
 
 function prepareAuthDirectory() {
   // Não importa nem modifica credenciais do Baileys no modo Stone.
-  if (stoneMode) { fs.mkdirSync(repoAuthDir, { recursive: true, mode: 0o700 }); return; }
+  if (stoneMode) {
+    fs.mkdirSync(repoAuthDir, { recursive: true, mode: 0o700 });
+    if (isDirEmpty(repoAuthDir)) restoreAuthFromEnv(repoAuthDir);
+    return;
+  }
   fs.mkdirSync(path.dirname(repoAuthDir), { recursive: true });
   // Execução local sem volume.
   if (configuredAuthDir === repoAuthDir) {
@@ -149,7 +153,7 @@ async function boot() {
   const credsPath = path.join(repoAuthDir, 'creds.json');
   if (!fs.existsSync(credsPath)) {
     console.error('❌ Nenhuma sessão do WhatsApp foi encontrada.');
-    console.error(stoneMode ? 'Pareie o Stone com SOLUTION_WA_BACKEND=stone npm run connect, usando o mesmo STONE_AUTH_DIR.' : 'Configure AUTH_INFO_B64 ou um volume de autenticação no Railway.');
+    console.error(stoneMode ? 'Pareie o Stone com SOLUTION_WA_BACKEND=stone npm run connect no mesmo STONE_AUTH_DIR ou restaure via STONE_AUTH_INFO_B64.' : 'Configure AUTH_INFO_B64 ou um volume de autenticação no Railway.');
     console.error(`Diretório de autenticação usado: ${configuredAuthDir}`);
     process.exit(1);
   }

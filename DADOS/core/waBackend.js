@@ -68,4 +68,15 @@ async function fetchConnectionVersion(value = getLibrary()) {
   return { version: value.DEFAULT_CONNECTION_CONFIG.version, isLatest: false };
 }
 
-module.exports = { backendName, getLibrary, installBackend, fetchConnectionVersion, projectParent, validateLibrary };
+function socketOptions({ registered = false } = {}) {
+  if (backendName() !== "stone") return {};
+  // O Tokito usa Web no pareamento e um perfil Android na sessão registrada.
+  const { Browsers } = getLibrary();
+  const browser = registered && typeof Browsers.android === "function"
+    ? Browsers.android(process.env.STONE_WHATSAPP_TYPE === "business" ? "SMB_ANDROID" : "13")
+    : ["Linux", "Opera", "10.0.22631"];
+  return { browser, mobile: false, fireInitQueries: true, emitOwnEvents: false,
+    downloadHistory: false, retryRequestDelayMs: 5000, maxMsgRetryCount: 5 };
+}
+
+module.exports = { backendName, getLibrary, installBackend, fetchConnectionVersion, projectParent, validateLibrary, socketOptions };
