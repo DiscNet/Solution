@@ -121,6 +121,18 @@ npm start
 
 `npm run connect` faz o pareamento e cria a sessão usada pelo bot. Nas próximas inicializações, use `npm start`. O script de início prepara a sessão e carrega `DADOS/index.js`.
 
+## Iniciar por arquivo JavaScript
+
+Se o painel da hospedagem pede um arquivo de inicialização, informe `start.js`, na raiz do projeto. Se pede um comando, use
+
+```bash
+node start.js
+```
+
+O arquivo usa o mesmo supervisor do `npm start`, incluindo a preparação da sessão, o reinício após atualizações e o encerramento do bot quando a hospedagem envia um sinal de parada. Pode ser chamado de outra pasta usando o caminho completo até `start.js`.
+
+A hospedagem precisa ter Node.js 22.22.2 ou superior e as dependências do projeto instaladas. O `start.js` inicia o bot sem chamar npm. Para criar a sessão pelo terminal, também é possível executar `node DADOS/connect.js`.
+
 ## Atualizações no Termux e na hospedagem
 
 No WhatsApp, o dono pode usar `.up` ou `.up start` para instalar, `.up check` para consultar e `.up rollback` para restaurar o último backup. `.update` sem argumento apenas consulta. No terminal:

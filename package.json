@@ -4,7 +4,7 @@
   "description": "",
   "main": "DADOS/index.js",
   "scripts": {
-    "start": "node DADOS/supervisor.js",
+    "start": "node start.js",
     "bot": "node DADOS/railway-start.js",
     "connect": "node DADOS/connect.js",
     "up": "node DADOS/update.js start",
