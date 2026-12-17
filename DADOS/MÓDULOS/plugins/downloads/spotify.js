@@ -83,6 +83,69 @@ function downloadAudio(result) {
   return candidates.map(imageUrl).find(Boolean) || "";
 }
 
+const MAX_AUDIO_BYTES = 32 * 1024 * 1024;
+
+function validMp3(bytes) {
+  if (bytes.length < 4) return false;
+  if (bytes.subarray(0, 3).toString("ascii") === "ID3") return true;
+  // MPEG audio frame header, including MPEG-2/2.5 Layer III.
+  return bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0 &&
+    (bytes[1] & 0x18) !== 0x08 && (bytes[1] & 0x06) !== 0 &&
+    (bytes[2] & 0xf0) !== 0xf0 && (bytes[2] & 0x0c) !== 0x0c;
+}
+
+function failureDetails(error) {
+  const status = Number(error?.response?.status || error?.output?.statusCode) || null;
+  const code = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(error?.code || "")) ? error.code : null;
+  return { status, code };
+}
+
+async function fetchAudio(url) {
+  try {
+    const response = await axios.get(url, {
+      responseType: "arraybuffer", timeout: 120000, maxRedirects: 5,
+      maxContentLength: MAX_AUDIO_BYTES, maxBodyLength: MAX_AUDIO_BYTES,
+      // Spotidown rejects requests without its browser download headers.
+      headers: {
+        Accept: "*/*",
+        "User-Agent": "Mozilla/5.0",
+        ...(new URL(url).hostname === "rapid.spotidown.app"
+          ? { Referer: "https://spotidown.app/" } : {}),
+      },
+    });
+    const bytes = Buffer.from(response.data || []);
+    const contentType = String(response.headers?.["content-type"] || "");
+    if (bytes.length > MAX_AUDIO_BYTES) throw publicError("O MP3 ultrapassou o limite de 32 MB deste comando.");
+    if (!bytes.length) throw publicError("O servidor de download devolveu um arquivo vazio.");
+    if (/text\/|json|image\//i.test(contentType) || !validMp3(bytes)) {
+      throw publicError("O servidor de download não devolveu um MP3 válido. Tente novamente em instantes.");
+    }
+    return bytes;
+  } catch (cause) {
+    if (cause.spotifyPublic) throw cause;
+    const details = failureDetails(cause);
+    const error = publicError(details.status
+      ? "O servidor do MP3 recusou o download (HTTP " + details.status + "). Tente novamente em instantes."
+      : "Não foi possível baixar o MP3 do servidor de áudio. Tente novamente em instantes.");
+    error.details = details;
+    error.refreshAudio = [401, 403, 404, 410].includes(details.status);
+    throw error;
+  }
+}
+
+async function prepareAudio(track) {
+  try {
+    return await fetchAudio(track.audio);
+  } catch (error) {
+    if (!error.refreshAudio) throw error;
+    // Refresh an expired signed URL once, before attempting any WhatsApp send.
+    const fresh = await apiGet("/api/dl/spotify", { url: track.link }, 90000);
+    const url = fresh.resultados && downloadAudio(fresh.resultados);
+    if (!url) throw publicError("A API não retornou um novo link de áudio MP3.");
+    return fetchAudio(url);
+  }
+}
+
 async function resolveTrack(input) {
   let selected, link = spotifyTrackUrl(input);
   if (!link) {
@@ -141,25 +204,30 @@ module.exports = {
     const input = args.join(" ").trim();
     if (!input) return conn.sendMessage(from, { text: "❌ Uso: .spotify <música ou link do Spotify>" }, { quoted: createStatusQuoted(msg) });
 
+    let stage = "busca";
     try {
       await conn.sendMessage(from, { react: { text: "🎧", key: msg.key } }).catch(() => {});
       const track = await resolveTrack(input);
+      stage = "download";
+      const audio = await prepareAudio(track);
+      stage = "card";
       await sendTrackInfo(conn, msg, from, track);
-
-      const audioUrl = track.audio;
+      stage = "envio";
 
       await conn.sendMessage(from, {
-        audio: { url: audioUrl },
+        audio,
         mimetype: "audio/mpeg",
         fileName: (track.title.replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) || "spotify") + ".mp3",
         ptt: false,
       }, { quoted: createStatusQuoted(msg) });
       await conn.sendMessage(from, { react: { text: "✅", key: msg.key } }).catch(() => {});
     } catch (error) {
-      const message = error.spotifyPublic ? error.message : "Não foi possível enviar essa música. Tente novamente.";
-      console.error("[SPOTIFY]", message);
+      const message = error.spotifyPublic ? error.message : stage === "envio"
+        ? "O MP3 foi baixado, mas o WhatsApp recusou o envio. Tente novamente."
+        : "Não foi possível enviar as informações dessa música. Tente novamente.";
+      console.error("[SPOTIFY]", stage, message, error.details || failureDetails(error));
       await conn.sendMessage(from, { text: "❌ " + message }, { quoted: createStatusQuoted(msg) });
     }
   },
-  _internals: { isSpotifyUrl, spotifyTrackUrl, trackInfo, infoCaption, resolveTrack, downloadAudio },
+  _internals: { isSpotifyUrl, spotifyTrackUrl, trackInfo, infoCaption, resolveTrack, downloadAudio, fetchAudio, prepareAudio, validMp3 },
 };

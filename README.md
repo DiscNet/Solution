@@ -129,6 +129,8 @@ Configure a chave da Zero Two na variável de ambiente `ZERO_TWO_API_KEY` da hos
 
 O áudio é obtido de `resultados.audios`, de uma entrada de áudio em `resultados.medias` ou de `resultados.videoUrl` quando o tipo é áudio. A capa nunca é enviada como MP3. Os metadados da busca são preservados quando o download retorna álbum ou duração vazios.
 
+Antes de anunciar o envio, o bot baixa o arquivo com os cabeçalhos exigidos pelo Spotidown, confere a assinatura de MP3 e limita o conteúdo a 32 MB. O WhatsApp recebe os bytes já baixados. Links recusados com HTTP 401, 403, 404 ou 410 são renovados uma vez pela API; uma recusa persistente informa o código HTTP. Falhas de envio ao WhatsApp são identificadas separadamente, sem repetir o envio nem registrar chaves ou tokens nos logs.
+
 Para validar o comando com respostas simuladas, execute `node --test DADOS/tests/spotify.test.js`.
 
 ## Iniciar por arquivo JavaScript
