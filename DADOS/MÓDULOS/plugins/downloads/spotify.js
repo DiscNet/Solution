@@ -32,6 +32,7 @@ async function apiGet(route, params, timeout) {
   } catch (error) {
     if (error.spotifyPublic) throw error;
     const status = error.response?.status;
+    console.warn("[SPOTIFY API]", route, failureDetails(error));
     if (status === 401 || status === 403) throw publicError("A API Spotify recusou o acesso. Verifique a chave e suas permissões.");
     if (status === 429) throw publicError("O limite de requisições da API Spotify foi atingido. Tente novamente mais tarde.");
     if (["ECONNABORTED", "ETIMEDOUT"].includes(error.code)) throw publicError("A API Spotify demorou para responder. Tente novamente.");
@@ -140,7 +141,9 @@ async function prepareAudio(track) {
     if (!error.refreshAudio) throw error;
     // Refresh an expired signed URL once, before attempting any WhatsApp send.
     const fresh = await apiGet("/api/dl/spotify", { url: track.link }, 90000);
-    const url = fresh.resultados && downloadAudio(fresh.resultados);
+    const payload = fresh.resultados ?? fresh.resultado;
+    const result = Array.isArray(payload) ? payload[0] : payload;
+    const url = result && downloadAudio(result);
     if (!url) throw publicError("A API não retornou um novo link de áudio MP3.");
     return fetchAudio(url);
   }
@@ -151,13 +154,16 @@ async function resolveTrack(input) {
   if (!link) {
     if (/^https?:\/\//i.test(input)) throw publicError("Envie o link de uma faixa do Spotify ou o nome da música.");
     const data = await apiGet("/api/spotify/search", { q: input, type: "track", limit: 5 }, 30000);
-    selected = Array.isArray(data.resultado) ? data.resultado[0] : null;
+    const matches = data.resultado ?? data.resultados;
+    selected = Array.isArray(matches) ? matches[0] : null;
     if (!selected) throw publicError("Nenhuma música encontrada para essa busca.");
-    link = spotifyTrackUrl(selected.spotify_url);
+    link = spotifyTrackUrl(selected.spotify_url || selected.spotifyUrl || selected.external_urls?.spotify) ||
+      (/^[A-Za-z0-9]{22}$/.test(String(selected.id || "")) ? spotifyTrackUrl("https://open.spotify.com/track/" + selected.id) : "");
     if (!link) throw publicError("O primeiro resultado não trouxe um link de faixa válido.");
   }
   const data = await apiGet("/api/dl/spotify", { url: link }, 90000);
-  const result = data.resultados;
+  const payload = data.resultados ?? data.resultado;
+  const result = Array.isArray(payload) ? payload[0] : payload;
   if (!result || typeof result !== "object" || Array.isArray(result)) throw publicError("A API não retornou o download da música.");
   const audio = downloadAudio(result);
   if (!audio) throw publicError("A API não retornou um link de áudio MP3.");
