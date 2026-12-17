@@ -121,6 +121,16 @@ npm start
 
 `npm run connect` faz o pareamento e cria a sessão usada pelo bot. Nas próximas inicializações, use `npm start`. O script de início prepara a sessão e carrega `DADOS/index.js`.
 
+## Spotify
+
+`.spotify phonk` busca em `https://zero-two-apis.store/api/spotify/search` com `type=track` e `limit=5`, seleciona o primeiro resultado e consulta `/api/dl/spotify` com o link da faixa. Envia a capa e as informações disponíveis, seguidas do MP3. Links de faixa também funcionam diretamente, sem busca.
+
+Configure a chave da Zero Two na variável de ambiente `ZERO_TWO_API_KEY` da hospedagem ou na propriedade `zeroTwoApiKey` do arquivo `DADOS/config/config.js` local. A variável de ambiente tem prioridade. A chave não acompanha o repositório. Os demais comandos continuam usando suas configurações existentes.
+
+O áudio é obtido de `resultados.audios`, de uma entrada de áudio em `resultados.medias` ou de `resultados.videoUrl` quando o tipo é áudio. A capa nunca é enviada como MP3. Os metadados da busca são preservados quando o download retorna álbum ou duração vazios.
+
+Para validar o comando com respostas simuladas, execute `node --test DADOS/tests/spotify.test.js`.
+
 ## Iniciar por arquivo JavaScript
 
 Se o painel da hospedagem pede um arquivo de inicialização, informe `start.js`, na raiz do projeto. Se pede um comando, use

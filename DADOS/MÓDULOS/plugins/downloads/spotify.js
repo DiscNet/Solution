@@ -1,10 +1,42 @@
 // Menu: Downloads - Spotify | Comando: spotify
 const axios = require("axios");
 const { createStatusQuoted } = require("../../functions/statusCard");
-const tokitoApi = require("../../functions/apiClient");
+const configLoader = require("../../functions/configLoader");
+const API = "https://zero-two-apis.store";
 
-function isSpotifyUrl(value) {
-  return /^https?:\/\/(?:open\.)?spotify\.com\//i.test(String(value || ""));
+function spotifyTrackUrl(value) {
+  try {
+    const url = new URL(String(value));
+    if (url.protocol !== "https:" || url.hostname !== "open.spotify.com") return "";
+    const id = url.pathname.match(/^\/(?:intl-[a-z-]+\/)?track\/([A-Za-z0-9]{22})\/?$/i)?.[1];
+    return id ? "https://open.spotify.com/track/" + id : "";
+  } catch { return ""; }
+}
+function isSpotifyUrl(value) { return Boolean(spotifyTrackUrl(value)); }
+
+function publicError(message) {
+  const error = new Error(message);
+  error.spotifyPublic = true;
+  return error;
+}
+
+async function apiGet(route, params, timeout) {
+  const key = String(process.env.ZERO_TWO_API_KEY || configLoader.getBaseConfig().zeroTwoApiKey || "").trim();
+  if (!key) throw publicError("Configure ZERO_TWO_API_KEY no ambiente ou zeroTwoApiKey no config.js local.");
+  try {
+    const { data } = await axios.get(API + route, {
+      params: { ...params, apikey: key }, timeout, maxRedirects: 0,
+    });
+    if (data?.status !== true) throw publicError("A API Spotify não conseguiu concluir o pedido. Tente novamente em instantes.");
+    return data;
+  } catch (error) {
+    if (error.spotifyPublic) throw error;
+    const status = error.response?.status;
+    if (status === 401 || status === 403) throw publicError("A API Spotify recusou o acesso. Verifique a chave e suas permissões.");
+    if (status === 429) throw publicError("O limite de requisições da API Spotify foi atingido. Tente novamente mais tarde.");
+    if (["ECONNABORTED", "ETIMEDOUT"].includes(error.code)) throw publicError("A API Spotify demorou para responder. Tente novamente.");
+    throw publicError("Não foi possível consultar a API Spotify. Tente novamente em instantes.");
+  }
 }
 
 function field(value, fallback = "") {
@@ -21,67 +53,55 @@ function imageUrl(value) {
 
 function duration(value) {
   if (typeof value === "number" && Number.isFinite(value)) {
-    const seconds = Math.floor(value > 10000 ? value / 1000 : value);
+    const seconds = Math.floor(value);
     return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
   }
   return field(value);
 }
 
-function trackInfo(data, input) {
-  const track = tokitoApi.firstObject(data) || {};
+function trackInfo(track = {}, input = "") {
   return {
-    title: field(track.titulo || track.title || track.name, input),
-    artist: field(track.artista || track.artist || track.artists, "Desconhecido"),
-    album: field(track.album || track.album_name, "Não informado"),
-    duration: duration(track.duracao || track.duration || track.duration_ms) || "Não informada",
-    popularity: field(track.popularidade ?? track.popularity, "Não informada"),
-    release: field(track.lancamento || track.release_date_formatado || track.release_date, "Não informado"),
-    releaseAt: field(track.release_at || track.releaseAt),
-    link: imageUrl(track.link || track.spotify_url || track.url) || (isSpotifyUrl(input) ? input : ""),
-    cover: imageUrl(track.capa || track.cover || track.image || track.thumbnail),
-    audio: imageUrl(track.download_url || track.downloadUrl || track.audio || track.url_audio || track.download),
+    title: field(track.nome || track.titulo, input || "Música do Spotify"),
+    artist: field(track.artistas || track.autor, "Desconhecido"),
+    album: field(track.album, "Não informado"),
+    duration: field(track.duracao) || (Number.isFinite(track.duracao_ms)
+      ? duration(Math.floor(track.duracao_ms / 1000)) : "Não informada"),
+    link: spotifyTrackUrl(track.spotify_url || track.spotifyUrl || input),
+    cover: imageUrl(track.capa_url || track.thumbnail),
   };
 }
 
+function downloadAudio(result) {
+  const audio = Array.isArray(result.audios) ? result.audios : [];
+  const media = Array.isArray(result.medias) ? result.medias : [];
+  // Cover images and Spotify page URLs are never candidates for the audio.
+  const candidates = [
+    ...audio.filter(item => !item?.extension || String(item.extension).toLowerCase() === "mp3").map(item => item?.url),
+    ...media.filter(item => item?.type === "audio" && (!item?.extension || String(item.extension).toLowerCase() === "mp3")).map(item => item?.url),
+    ...(result.tipo === "audio" ? [result.videoUrl] : []),
+  ];
+  return candidates.map(imageUrl).find(Boolean) || "";
+}
+
 async function resolveTrack(input) {
-  if (!isSpotifyUrl(input)) {
-    const data = await tokitoApi.get("/api/spotify-search", { q: input, limit: 5 }, { timeout: 30000 });
-    const item = tokitoApi.list(data).find(value => value?.url || value?.link);
-    if (!item) throw new Error("Nenhuma música encontrada para essa busca.");
-    return trackInfo(item, input);
+  let selected, link = spotifyTrackUrl(input);
+  if (!link) {
+    if (/^https?:\/\//i.test(input)) throw publicError("Envie o link de uma faixa do Spotify ou o nome da música.");
+    const data = await apiGet("/api/spotify/search", { q: input, type: "track", limit: 5 }, 30000);
+    selected = Array.isArray(data.resultado) ? data.resultado[0] : null;
+    if (!selected) throw publicError("Nenhuma música encontrada para essa busca.");
+    link = spotifyTrackUrl(selected.spotify_url);
+    if (!link) throw publicError("O primeiro resultado não trouxe um link de faixa válido.");
   }
-
-  // O oEmbed identifica a faixa por link. A busca online complementa o card
-  // com álbum, duração e data quando encontra exatamente a mesma faixa.
-  const response = await axios.get("https://open.spotify.com/oembed", {
-    params: { url: input },
-    timeout: 15000,
-  }).catch(() => ({ data: {} }));
-  const info = response.data || {};
-  const fallback = {
-    ...trackInfo(info, input),
-    title: field(info.title, "Música do Spotify"),
-    artist: field(info.author_name, "Desconhecido"),
-    cover: imageUrl(info.thumbnail_url),
-    link: input,
-  };
-
-  try {
-    if (!info.title) return fallback;
-    const data = await tokitoApi.get("/api/spotify-search", {
-      q: [info.title, info.author_name].filter(Boolean).join(" "), limit: 10,
-    }, { timeout: 30000 });
-    const id = input.match(/\/track\/([a-zA-Z0-9]+)/)?.[1];
-    const item = tokitoApi.list(data).find(value => {
-      const link = String(value?.url || value?.link || "");
-      return id && link.includes("/track/" + id);
-    });
-    if (!item) return fallback;
-    return { ...trackInfo(item, input), link: input, cover: imageUrl(item.thumbnail) || fallback.cover };
-  } catch (error) {
-    console.warn("[SPOTIFY INFO]", tokitoApi.errorInfo(error).message);
-    return fallback;
-  }
+  const data = await apiGet("/api/dl/spotify", { url: link }, 90000);
+  const result = data.resultados;
+  if (!result || typeof result !== "object" || Array.isArray(result)) throw publicError("A API não retornou o download da música.");
+  const audio = downloadAudio(result);
+  if (!audio) throw publicError("A API não retornou um link de áudio MP3.");
+  // Search supplies the full artist list and duration, even when download fields are blank.
+  const track = selected ? trackInfo(selected, input) : trackInfo(result, link);
+  if (!track.cover) track.cover = imageUrl(result.thumbnail);
+  return { ...track, link, audio };
 }
 
 function infoCaption(track) {
@@ -91,9 +111,6 @@ function infoCaption(track) {
     "├̬⌑ؔ͟ 👤 *Artista:* " + track.artist,
     "├̬⌑ؔ͟ 💿 *Álbum:* " + track.album,
     "├̬⌑ؔ͟ ⏱️ *Duração:* " + track.duration,
-    "├̬⌑ؔ͟ 🔥 *Popularidade:* " + track.popularity,
-    "├̬⌑ؔ͟ 📆 *Lançamento:* " + track.release,
-    ...(track.releaseAt ? ["├̬⌑ؔ͟ 🗓️ *Data:* " + track.releaseAt] : []),
     ...(track.link ? ["├̬⌑ؔ͟ 🔗 *Link:* " + track.link] : []),
     "╰─〔 🎼 Enviando o áudio 〕",
   ].join("\n");
@@ -107,7 +124,7 @@ async function sendTrackInfo(conn, msg, from, track) {
         image: { url: track.cover }, caption,
       }, { quoted: createStatusQuoted(msg) });
     } catch (error) {
-      console.warn("[SPOTIFY CAPA]", error.message);
+      console.warn("[SPOTIFY CAPA] Falha ao enviar a imagem; usando texto.");
     }
   }
   return conn.sendMessage(from, { text: caption }, { quoted: createStatusQuoted(msg) });
@@ -129,10 +146,7 @@ module.exports = {
       const track = await resolveTrack(input);
       await sendTrackInfo(conn, msg, from, track);
 
-      const audioUrl = track.audio || (track.link
-        ? tokitoApi.url("/api/downloads/spotify-mp3", { url: track.link })
-        : "");
-      if (!audioUrl) throw new Error("A API não retornou link de áudio.");
+      const audioUrl = track.audio;
 
       await conn.sendMessage(from, {
         audio: { url: audioUrl },
@@ -142,9 +156,10 @@ module.exports = {
       }, { quoted: createStatusQuoted(msg) });
       await conn.sendMessage(from, { react: { text: "✅", key: msg.key } }).catch(() => {});
     } catch (error) {
-      console.error("[SPOTIFY]", tokitoApi.errorInfo(error).message);
-      await conn.sendMessage(from, { text: tokitoApi.userError(error, "Não foi possível obter essa música.") }, { quoted: createStatusQuoted(msg) });
+      const message = error.spotifyPublic ? error.message : "Não foi possível enviar essa música. Tente novamente.";
+      console.error("[SPOTIFY]", message);
+      await conn.sendMessage(from, { text: "❌ " + message }, { quoted: createStatusQuoted(msg) });
     }
   },
-  _internals: { isSpotifyUrl, trackInfo, infoCaption, resolveTrack },
+  _internals: { isSpotifyUrl, spotifyTrackUrl, trackInfo, infoCaption, resolveTrack, downloadAudio },
 };
