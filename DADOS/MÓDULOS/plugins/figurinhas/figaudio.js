@@ -20,13 +20,12 @@ const commands = [
   },
   {
     name: 'figaudio',
-    description: 'Envia a figurinha registrada acompanhada de áudio de até 1 minuto, inclusive extraído de vídeo.',
+    description: 'Cria uma figurinha sonora com vídeo, áudio respondido ou música por nome ou link do YouTube.',
     async execute(conn, msg, args, from) {
       try {
         const sources = system.currentMedia(msg);
         const media = sources.audio || sources.video;
-        await system.sendStickerAudio(conn, from, msg, media);
-        return conn.sendMessage(from, { text: 'Envio concluído pelo socket. A reprodução depende da versão do WhatsApp do destinatário.' }, { quoted: msg });
+        await system.sendStickerAudio(conn, from, msg, media, args.join(' '));
       } catch (error) {
         return conn.sendMessage(from, { text: 'Não foi possível enviar: ' + error.message }, { quoted: msg });
       }

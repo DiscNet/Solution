@@ -5,7 +5,8 @@ const os = require('os');
 const { promisify } = require('util');
 const { execFile } = require('child_process');
 const { randomBytes } = require('crypto');
-const { proto, prepareWAMessageMedia, downloadMediaMessage } = require('@whiskeysockets/baileys');
+const {audioSidecar,markSoundSticker} = require("./soundStickerWire");
+const { proto, prepareWAMessageMedia, downloadMediaMessage, getMediaKeys, generateWAMessageFromContent } = require('@whiskeysockets/baileys');
 
 const runFile = promisify(execFile);
 const ROOT = path.join(__dirname, '..', '..');
@@ -141,7 +142,7 @@ function opusDuration(buffer) {
     if (Number.isSafeInteger(granule) && granule > lastGranule) lastGranule = granule;
     position = table + segments + packetBytes;
   }
-  return Math.max(1, Math.min(MAX_SECONDS, Math.round(lastGranule / 48000) || 1));
+  return lastGranule / 48000;
 }
 async function transcodeAudio(buffer, label) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'solution-sticker-audio-'));
@@ -150,7 +151,7 @@ async function transcodeAudio(buffer, label) {
   try {
     fs.writeFileSync(input, buffer);
     await runFile(process.env.FFMPEG_PATH || 'ffmpeg', [
-      '-hide_banner', '-loglevel', 'error', '-y', '-i', input,
+      '-hide_banner', '-loglevel', 'error', '-y', '-protocol_whitelist','file,pipe', '-i', input,
       '-map', '0:a:0', '-t', String(MAX_SECONDS), '-vn',
       '-ac', '1', '-ar', '48000', '-c:a', 'libopus',
       '-application', 'audio', '-b:a', '48k', '-vbr', 'on', '-f', 'ogg', output
@@ -180,7 +181,7 @@ async function normalizeAudio(conn, msg, media) {
     throw new Error((isVideo ? 'O vídeo' : 'O áudio') + ' excede o limite de ' + (isVideo ? '85 MB' : '20 MB') + '.');
   }
   if (isAudio && validOpus(buffer, media.mimetype) && Number(media.seconds || 0) > 0 &&
-      Number(media.seconds) <= MAX_SECONDS) return buffer;
+      Number(media.seconds) <= MAX_SECONDS && opusDuration(buffer)>0 && opusDuration(buffer)<=MAX_SECONDS) return buffer;
   return transcodeAudio(buffer, isVideo ? 'vídeo' : 'áudio');
 }
 function patchStickerEncoder() {
@@ -199,17 +200,96 @@ function patchStickerEncoder() {
   };
   Object.defineProperty(sticker, PATCH, { value: true });
 }
-async function sendStickerAudio(conn, from, msg, audioMedia) {
-  if (!isRegistered()) throw new Error('Nenhuma figurinha registrada. Use .rgfigaudio.');
-  if (!audioMedia) throw new Error('Responda a um áudio ou vídeo com faixa sonora, ou envie .figaudio na legenda da mídia.');
-  const audio = await normalizeAudio(conn, msg, audioMedia);
-  const meta = metadata();
+async function visualFromBytes(input, animated) {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'solution-figaudio-'));
+  try {
+    const source = path.join(dir,'source');
+    const output = path.join(dir,'sticker.webp');
+    await fs.promises.writeFile(source,input);
+    for (const size of [384,256,160]) {
+      const filter = (animated ? 'fps=10,' : '') + 'scale='+size+':'+size+
+        ':force_original_aspect_ratio=decrease,pad='+size+':'+size+':(ow-iw)/2:(oh-ih)/2:color=black@0';
+      const timing = animated ? ['-t','9.5','-loop','0'] : ['-frames:v','1'];
+      await runFile(process.env.FFMPEG_PATH || 'ffmpeg',['-nostdin','-loglevel','error','-y',
+        '-protocol_whitelist','file,pipe','-i',source,'-map','0:v:0','-an',...timing,'-vf',filter,'-c:v','libwebp','-q:v','55',
+        '-threads','1',output],{timeout:45000});
+      const bytes = await fs.promises.readFile(output);
+      if (bytes.length && bytes.length<=MAX_STICKER) return {bytes,width:size,height:size,isAnimated:animated};
+    }
+    throw new Error('Não foi possível reduzir a figurinha a 1 MB.');
+  } finally { await fs.promises.rm(dir,{recursive:true,force:true}); }
+}
+
+async function prepareSoundSticker(conn,msg,media,query) {
+  const sources = currentMedia(msg);
+  const image = mediaSource(msg,'image');
+  if (query && sources.video) throw new Error('Use .figaudio sem pesquisa para usar o som do vídeo.');
+  if (!query && !media) throw new Error('Responda a um áudio ou vídeo ou informe o nome da música.');
+  let visual, audio;
+  if (sources.video && !query && media === sources.video) {
+    const video = await getBuffer(conn,sources.videoSource);
+    if (video.length>MAX_VIDEO) throw new Error('O vídeo excede 85 MB.');
+    audio = await transcodeAudio(video,'vídeo');
+    visual = await visualFromBytes(video,true);
+    return {visual,audio};
+  }
+  if (image) {
+    const bytes = await getBuffer(conn,image);
+    if (bytes.length>10*1024*1024) throw new Error('A imagem excede 10 MB.');
+    visual = await visualFromBytes(bytes,false);
+  } else if (sources.sticker) {
+    const bytes = await getBuffer(conn,sources.stickerSource);
+    if (bytes.length>MAX_STICKER || bytes.toString('ascii',8,12)!=='WEBP') throw new Error('Use uma figurinha WebP de até 1 MB.');
+    visual = {bytes,width:sources.sticker.width,height:sources.sticker.height,isAnimated:sources.sticker.isAnimated};
+  } else {
+    if (!isRegistered()) throw new Error('Registre a figurinha padrão com .rgfigaudio.');
+    visual = {...metadata(),bytes:fs.readFileSync(STICKER_FILE)};
+  }
+  if (query) {
+    if (/^https?:/i.test(query)) {
+      let url;
+      try { url = new URL(query); } catch {}
+      if (!url || url.protocol!=='https:' || !['www.youtube.com','youtube.com','music.youtube.com','m.youtube.com','youtu.be'].includes(url.hostname) || url.username || url.password || url.port) {
+        throw new Error('Envie um link HTTPS do YouTube ou um nome de música.');
+      }
+    }
+    const music = require('./youtubeMedia');
+    const source = await music.resolveAudioSource(query);
+    const {buffer} = await music.materializeAudioSource(source);
+    if (!buffer?.length || buffer.length>MAX_AUDIO) throw new Error('Use um áudio de até 20 MB.');
+    audio = await transcodeAudio(buffer,'áudio');
+  } else audio = await normalizeAudio(conn,msg,media);
+  return {visual,audio};
+}
+
+async function waveformFor(ogg) {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(),'solution-wave-'));
+  try {
+    const input = path.join(dir,'track.ogg');
+    await fs.promises.writeFile(input,ogg);
+    const {stdout} = await runFile(process.env.FFMPEG_PATH || 'ffmpeg',[
+      '-nostdin','-loglevel','error','-f','ogg','-i',input,'-t','60',
+      '-ac','1','-ar','8000','-f','s16le','pipe:1'
+    ],{encoding:'buffer',maxBuffer:1024*1024,timeout:30000});
+    const samples = Math.floor(stdout.length/2);
+    const peaks = new Uint16Array(64);
+    for(let i=0;i<samples;i++){
+      const bin = Math.floor(i*peaks.length/samples);
+      peaks[bin] = Math.max(peaks[bin],Math.abs(stdout.readInt16LE(i*2)));
+    }
+    const maximum = Math.max(1,...peaks);
+    return Buffer.from(peaks.map(peak=>Math.round(100*peak/maximum)));
+  } finally { await fs.promises.rm(dir,{recursive:true,force:true}); }
+}
+
+async function sendStickerAudio(conn, from, msg, audioMedia, query='') {
+  const {visual:meta,audio} = await prepareSoundSticker(conn,msg,audioMedia,query.trim());
   if (typeof conn.waUploadToServer !== 'function' || typeof conn.relayMessage !== 'function') {
     throw new Error('A conexão Baileys não oferece suporte ao envio de mídia necessário.');
   }
   const [stickerUpload, audioUpload] = await Promise.all([
     prepareWAMessageMedia({
-      sticker: fs.readFileSync(STICKER_FILE), mimetype: 'image/webp',
+      sticker: meta.bytes, mimetype: 'image/webp',
       isAnimated: meta.isAnimated === true, width: meta.width || 512, height: meta.height || 512
     }, { upload: conn.waUploadToServer }),
     prepareWAMessageMedia({ audio, mimetype: 'audio/ogg; codecs=opus', ptt: false }, { upload: conn.waUploadToServer })
@@ -217,7 +297,8 @@ async function sendStickerAudio(conn, from, msg, audioMedia) {
   if (!stickerUpload?.stickerMessage || !audioUpload?.audioMessage) throw new Error('Falha ao preparar upload da figurinha ou do áudio.');
   audioUpload.audioMessage.mimetype = 'audio/ogg; codecs=opus';
   audioUpload.audioMessage.ptt = false;
-  audioUpload.audioMessage.seconds = opusDuration(audio);
+  audioUpload.audioMessage.seconds = Math.max(1, Math.min(MAX_SECONDS, Math.round(opusDuration(audio))));
+  audioUpload.audioMessage.waveform = await waveformFor(audio);
   patchStickerEncoder();
   const message = proto.Message.fromObject({
     stickerMessage: stickerUpload.stickerMessage,
@@ -228,7 +309,12 @@ async function sendStickerAudio(conn, from, msg, audioMedia) {
       !(message.stickerMessage.audioMessage?.directPath || message.stickerMessage.audioMessage?.url)) {
     throw new Error('O upload não retornou os metadados necessários do áudio.');
   }
-  await conn.relayMessage(from, message, {});
+  const track = audioUpload.audioMessage;
+  track.streamingSidecar = await audioSidecar(audio,track,getMediaKeys);
+  const outgoing = generateWAMessageFromContent(from,message,{userJid:conn.user?.id});
+  outgoing.message.stickerMessage.audioMessage = track;
+  markSoundSticker(proto.Message,outgoing.message);
+  await conn.relayMessage(from,outgoing.message,{messageId:outgoing.key.id});
 }
 function loadAuto() { return readJson(AUTO_FILE, {}); }
 function setAuto(group, enabled) {
@@ -253,5 +339,5 @@ async function autoHandler(conn, msg, from) {
 }
 module.exports = {
   isRegistered, metadata, registerSticker, removeSticker, viewSticker,
-  sendStickerAudio, loadAuto, setAuto, autoHandler, currentMedia
+  prepareSoundSticker, sendStickerAudio, loadAuto, setAuto, autoHandler, currentMedia
 };
