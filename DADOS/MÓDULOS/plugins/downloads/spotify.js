@@ -2,7 +2,6 @@
 const axios = require("axios");
 const { createStatusQuoted } = require("../../functions/statusCard");
 const configLoader = require("../../functions/configLoader");
-const API = "https://zero-two-apis.store";
 
 function spotifyTrackUrl(value) {
   try {
@@ -20,25 +19,6 @@ function publicError(message) {
   return error;
 }
 
-async function apiGet(route, params, timeout) {
-  const key = String(process.env.ZERO_TWO_API_KEY || configLoader.getBaseConfig().zeroTwoApiKey || "").trim();
-  if (!key) throw publicError("Configure ZERO_TWO_API_KEY no ambiente ou zeroTwoApiKey no config.js local.");
-  try {
-    const { data } = await axios.get(API + route, {
-      params: { ...params, apikey: key }, timeout, maxRedirects: 0,
-    });
-    if (data?.status !== true) throw publicError("A API Spotify não conseguiu concluir o pedido. Tente novamente em instantes.");
-    return data;
-  } catch (error) {
-    if (error.spotifyPublic) throw error;
-    const status = error.response?.status;
-    console.warn("[SPOTIFY API]", route, failureDetails(error));
-    if (status === 401 || status === 403) throw publicError("A API Spotify recusou o acesso. Verifique a chave e suas permissões.");
-    if (status === 429) throw publicError("O limite de requisições da API Spotify foi atingido. Tente novamente mais tarde.");
-    if (["ECONNABORTED", "ETIMEDOUT"].includes(error.code)) throw publicError("A API Spotify demorou para responder. Tente novamente.");
-    throw publicError("Não foi possível consultar a API Spotify. Tente novamente em instantes.");
-  }
-}
 
 function field(value, fallback = "") {
   if (Array.isArray(value)) return value.map(item => field(item)).filter(Boolean).join(", ") || fallback;
@@ -140,37 +120,26 @@ async function prepareAudio(track) {
   } catch (error) {
     if (!error.refreshAudio) throw error;
     // Refresh an expired signed URL once, before attempting any WhatsApp send.
-    const fresh = await apiGet("/api/dl/spotify", { url: track.link }, 90000);
-    const payload = fresh.resultados ?? fresh.resultado;
-    const result = Array.isArray(payload) ? payload[0] : payload;
-    const url = result && downloadAudio(result);
-    if (!url) throw publicError("A API não retornou um novo link de áudio MP3.");
-    return fetchAudio(url);
+    const fresh = await resolveTrack(track.link);
+    return fetchAudio(fresh.audio);
   }
 }
 
 async function resolveTrack(input) {
-  let selected, link = spotifyTrackUrl(input);
-  if (!link) {
-    if (/^https?:\/\//i.test(input)) throw publicError("Envie o link de uma faixa do Spotify ou o nome da música.");
-    const data = await apiGet("/api/spotify/search", { q: input, type: "track", limit: 5 }, 30000);
-    const matches = data.resultado ?? data.resultados;
-    selected = Array.isArray(matches) ? matches[0] : null;
-    if (!selected) throw publicError("Nenhuma música encontrada para essa busca.");
-    link = spotifyTrackUrl(selected.spotify_url || selected.spotifyUrl || selected.external_urls?.spotify) ||
-      (/^[A-Za-z0-9]{22}$/.test(String(selected.id || "")) ? spotifyTrackUrl("https://open.spotify.com/track/" + selected.id) : "");
-    if (!link) throw publicError("O primeiro resultado não trouxe um link de faixa válido.");
+  const key=String(process.env.VIMO_API_KEY || configLoader.getBaseConfig().vimoApiKey || "").trim();
+  if(!key)throw publicError("Configure VIMO_API_KEY no ambiente ou vimoApiKey no config.js local.");
+  try {
+    const {data}=await axios.get("https://www.vimobr.space/api/spotify/play",{params:{q:input,apikey:key},timeout:90000,maxRedirects:0});
+    const link=spotifyTrackUrl(data?.link||data?.url);
+    const audio=imageUrl(data?.audio);
+    if(!link||!audio)throw publicError("O VimoBr não retornou uma faixa com áudio válido.");
+    return {title:field(data.title,"Música do Spotify"),artist:field(data.artist,"Desconhecido"),album:field(data.album,"Não informado"),duration:field(data.duration,"Não informada"),cover:imageUrl(data.cover),link,audio};
+  }catch(error){
+    if(error.spotifyPublic)throw error;
+    const status=error.response?.status;
+    console.warn("[VIMOBR SPOTIFY]",failureDetails(error));
+    throw publicError(status===401||status===403?"Acesso ao VimoBr recusado. Verifique VIMO_API_KEY.":status===429?"Limite de requisições do VimoBr atingido.":"Não foi possível consultar o Spotify pelo VimoBr.");
   }
-  const data = await apiGet("/api/dl/spotify", { url: link }, 90000);
-  const payload = data.resultados ?? data.resultado;
-  const result = Array.isArray(payload) ? payload[0] : payload;
-  if (!result || typeof result !== "object" || Array.isArray(result)) throw publicError("A API não retornou o download da música.");
-  const audio = downloadAudio(result);
-  if (!audio) throw publicError("A API não retornou um link de áudio MP3.");
-  // Search supplies the full artist list and duration, even when download fields are blank.
-  const track = selected ? trackInfo(selected, input) : trackInfo(result, link);
-  if (!track.cover) track.cover = imageUrl(result.thumbnail);
-  return { ...track, link, audio };
 }
 
 function infoCaption(track) {
