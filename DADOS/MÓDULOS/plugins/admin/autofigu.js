@@ -9,6 +9,7 @@ const { downloadMediaMessage } = require("@whiskeysockets/baileys");
 const config = require("../../../config/config");
 const { isTextOnly, sendInteractiveMessage } = require("../../functions/uiMode");
 const { createStatusQuoted } = require("../../functions/statusCard");
+const soundSticker = require("../../functions/stickerAudio");
 
 const execFilePromise = util.promisify(execFile);
 const prefix = config.prefix || ".";
@@ -244,7 +245,7 @@ module.exports = {
     try {
       const botLid = config.botLid;
       const bot = config.botName || "LukaModzz";
-      if (!botLid || sender === botLid) return;
+      if (msg.key?.fromMe || (botLid && sender === botLid)) return;
       if (!from.endsWith("@g.us")) return;
 
       const imageMessage = msg.message?.imageMessage;
@@ -266,6 +267,16 @@ module.exports = {
         }
       }
 
+      if (videoMessage) {
+        try {
+          await soundSticker.sendStickerAudio(conn, from, msg, videoMessage);
+          return;
+        } catch (error) {
+          // Silent videos retain the ordinary animated sticker behavior.
+          if (!/não contém uma faixa de áudio/i.test(error.message)) throw error;
+        }
+      }
+
       const mediaBuffer = await downloadMediaMessage(msg, "buffer", {}, {});
       if (!Buffer.isBuffer(mediaBuffer) || mediaBuffer.length === 0) return;
 
@@ -282,6 +293,7 @@ module.exports = {
       await conn.sendMessage(from, {
         sticker: stickerBuffer,
         mimetype: "image/webp",
+        isAnimated: Boolean(videoMessage),
         contextInfo: newsletterContext(bot)
       }, { quoted: createStatusQuoted(msg) });
     } catch (error) {
