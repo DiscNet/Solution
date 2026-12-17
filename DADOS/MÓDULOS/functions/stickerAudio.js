@@ -6,7 +6,7 @@ const { promisify } = require('util');
 const { execFile } = require('child_process');
 const { randomBytes } = require('crypto');
 const { runWithoutMessageDefaults } = require('./messageDefaults');
-const { forwardedNewsletterContext } = require('./statusCard');
+const { forwardedNewsletterContext, createStatusQuoted } = require('./statusCard');
 const { Image } = require('node-webpmux');
 const config = require('../../config/config');
 const {audioSidecar,markSoundSticker} = require("./soundStickerWire");
@@ -210,15 +210,16 @@ async function visualFromBytes(input, animated) {
     const source = path.join(dir,'source');
     const output = path.join(dir,'sticker.webp');
     await fs.promises.writeFile(source,input);
-    for (const size of [384,256,160]) {
+    for (const quality of [55,40,25,15,8]) {
+      const size = 512;
       const filter = (animated ? 'fps=10,' : '') + 'scale='+size+':'+size+
-        ':force_original_aspect_ratio=decrease,pad='+size+':'+size+':(ow-iw)/2:(oh-ih)/2:color=black@0';
+        ':flags=lanczos,setsar=1';
       const timing = animated ? ['-t','9.5','-loop','0'] : ['-frames:v','1'];
       await runFile(process.env.FFMPEG_PATH || 'ffmpeg',['-nostdin','-loglevel','error','-y',
-        '-protocol_whitelist','file,pipe','-i',source,'-map','0:v:0','-an',...timing,'-vf',filter,'-c:v','libwebp','-q:v','55',
+        '-protocol_whitelist','file,pipe','-i',source,'-map','0:v:0','-an',...timing,'-vf',filter,'-c:v','libwebp','-q:v',String(quality),
         '-threads','1',output],{timeout:45000});
       const bytes = await fs.promises.readFile(output);
-      if (bytes.length && bytes.length<=MAX_STICKER) return {bytes,width:size,height:size,isAnimated:animated};
+      if (bytes.length && bytes.length<=MAX_STICKER-4096) return {bytes,width:size,height:size,isAnimated:animated};
     }
     throw new Error('Não foi possível reduzir a figurinha a 1 MB.');
   } finally { await fs.promises.rm(dir,{recursive:true,force:true}); }
@@ -347,9 +348,12 @@ async function sendStickerAudioOnce(conn, from, msg, audioMedia, query='') {
   }
   const track = audioUpload.audioMessage;
   track.streamingSidecar = await audioSidecar(audio,track,getMediaKeys);
-  const outgoing = generateWAMessageFromContent(from,message,{userJid:conn.user?.id});
+  const outgoing = generateWAMessageFromContent(from,message,{userJid:conn.user?.id,quoted:createStatusQuoted(msg)});
   outgoing.message.stickerMessage.audioMessage = track;
-  outgoing.message.stickerMessage.contextInfo = forwardedNewsletterContext();
+  outgoing.message.stickerMessage.contextInfo = {
+    ...outgoing.message.stickerMessage.contextInfo,
+    ...forwardedNewsletterContext()
+  };
   markSoundSticker(proto.Message,outgoing.message);
   await runWithoutMessageDefaults(() => conn.relayMessage(from,outgoing.message,{messageId:outgoing.key.id}));
 }
