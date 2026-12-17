@@ -5,6 +5,10 @@ const os = require('os');
 const { promisify } = require('util');
 const { execFile } = require('child_process');
 const { randomBytes } = require('crypto');
+const { runWithoutMessageDefaults } = require('./messageDefaults');
+const { forwardedNewsletterContext } = require('./statusCard');
+const { Image } = require('node-webpmux');
+const config = require('../../config/config');
 const {audioSidecar,markSoundSticker} = require("./soundStickerWire");
 const { proto, prepareWAMessageMedia, downloadMediaMessage, getMediaKeys, generateWAMessageFromContent } = require('@whiskeysockets/baileys');
 
@@ -282,14 +286,46 @@ async function waveformFor(ogg) {
   } finally { await fs.promises.rm(dir,{recursive:true,force:true}); }
 }
 
+async function addStickerMetadata(bytes) {
+  const image = new Image();
+  await image.load(bytes);
+  const json = Buffer.from(JSON.stringify({
+    'sticker-pack-id': 'solution.sound',
+    'sticker-pack-name': config.botName || 'Solution',
+    'sticker-pack-publisher': config.ownerName || 'Solution',
+    emojis: []
+  }), 'utf8');
+  const header = Buffer.from([0x49,0x49,0x2a,0,8,0,0,0,1,0,0x41,0x57,7,0,0,0,0,0,0x16,0,0,0]);
+  header.writeUInt32LE(json.length,14);
+  image.exif = Buffer.concat([header,json]);
+  const result = await image.save(null);
+  if (result.length > MAX_STICKER) throw new Error('Figurinha excede 1 MB após adicionar metadados.');
+  return result;
+}
+
+const commandSends = new Map();
 async function sendStickerAudio(conn, from, msg, audioMedia, query='') {
+  const key = msg?.key?.id ? from + ':' + msg.key.id : null;
+  if (key && commandSends.has(key)) return;
+  if (key) {
+    commandSends.set(key, true);
+    if (commandSends.size > 2048) commandSends.delete(commandSends.keys().next().value);
+  }
+  try {
+    return await sendStickerAudioOnce(conn, from, msg, audioMedia, query);
+  } catch (error) {
+    if (key) commandSends.delete(key);
+    throw error;
+  }
+}
+async function sendStickerAudioOnce(conn, from, msg, audioMedia, query='') {
   const {visual:meta,audio} = await prepareSoundSticker(conn,msg,audioMedia,query.trim());
   if (typeof conn.waUploadToServer !== 'function' || typeof conn.relayMessage !== 'function') {
     throw new Error('A conexão Baileys não oferece suporte ao envio de mídia necessário.');
   }
   const [stickerUpload, audioUpload] = await Promise.all([
     prepareWAMessageMedia({
-      sticker: meta.bytes, mimetype: 'image/webp',
+      sticker: await addStickerMetadata(meta.bytes), mimetype: 'image/webp',
       isAnimated: meta.isAnimated === true, width: meta.width || 512, height: meta.height || 512
     }, { upload: conn.waUploadToServer }),
     prepareWAMessageMedia({ audio, mimetype: 'audio/ogg; codecs=opus', ptt: false }, { upload: conn.waUploadToServer })
@@ -313,8 +349,9 @@ async function sendStickerAudio(conn, from, msg, audioMedia, query='') {
   track.streamingSidecar = await audioSidecar(audio,track,getMediaKeys);
   const outgoing = generateWAMessageFromContent(from,message,{userJid:conn.user?.id});
   outgoing.message.stickerMessage.audioMessage = track;
+  outgoing.message.stickerMessage.contextInfo = forwardedNewsletterContext();
   markSoundSticker(proto.Message,outgoing.message);
-  await conn.relayMessage(from,outgoing.message,{messageId:outgoing.key.id});
+  await runWithoutMessageDefaults(() => conn.relayMessage(from,outgoing.message,{messageId:outgoing.key.id}));
 }
 function loadAuto() { return readJson(AUTO_FILE, {}); }
 function setAuto(group, enabled) {
