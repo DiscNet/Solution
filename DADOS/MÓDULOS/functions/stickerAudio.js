@@ -148,15 +148,49 @@ function opusDuration(buffer) {
   }
   return lastGranule / 48000;
 }
-async function transcodeAudio(buffer, label) {
+// The ANMF chunk records the duration of each animated WebP frame in milliseconds.
+ // Audio belongs to a single animation cycle, not the full source audio track.
+function webpAnimationDuration(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12 ||
+      buffer.toString('ascii', 0, 4) !== 'RIFF' ||
+      buffer.toString('ascii', 8, 12) !== 'WEBP') return null;
+  const end = Math.min(buffer.length, buffer.readUInt32LE(4) + 8);
+  let offset = 12, frames = 0, totalMs = 0;
+  while (offset + 8 <= end) {
+    const length = buffer.readUInt32LE(offset + 4);
+    const payload = offset + 8;
+    if (payload + length > end) return null;
+    if (buffer.toString('ascii', offset, offset + 4) === 'ANMF') {
+      if (length < 16) return null;
+      const ms = buffer.readUIntLE(payload + 12, 3);
+      // Animated WebP specifies a 100 ms display time for zero-duration frames.
+      totalMs += ms || 100;
+      frames++;
+    }
+    offset = payload + length + (length & 1);
+  }
+  return frames && totalMs > 0 ? Math.min(MAX_SECONDS, totalMs / 1000) : null;
+}
+function visualDuration(visual) {
+  if (visual?.isAnimated !== true) return null;
+  const seconds = webpAnimationDuration(visual.bytes);
+  if (!seconds) throw new Error('Não foi possível determinar a duração da figurinha animada.');
+  return seconds;
+}
+async function transcodeAudio(buffer, label, maxSeconds = MAX_SECONDS) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'solution-sticker-audio-'));
   const input = path.join(dir, 'input.bin');
   const output = path.join(dir, 'output.ogg');
+  const seconds = Number(maxSeconds);
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    throw new Error('A duração do áudio precisa ser maior que zero.');
+  }
+  const limit = Math.min(MAX_SECONDS, seconds);
   try {
     fs.writeFileSync(input, buffer);
     await runFile(process.env.FFMPEG_PATH || 'ffmpeg', [
       '-hide_banner', '-loglevel', 'error', '-y', '-protocol_whitelist','file,pipe', '-i', input,
-      '-map', '0:a:0', '-t', String(MAX_SECONDS), '-vn',
+      '-map', '0:a:0', '-t', String(limit), '-vn',
       '-ac', '1', '-ar', '48000', '-c:a', 'libopus',
       '-application', 'audio', '-b:a', '48k', '-vbr', 'on', '-f', 'ogg', output
     ], { timeout: 60000, maxBuffer: 2 * 1024 * 1024 });
@@ -173,7 +207,7 @@ async function transcodeAudio(buffer, label) {
     throw new Error('Falha ao converter ' + label.toLowerCase() + ': ' + error.message);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
-async function normalizeAudio(conn, msg, media) {
+async function normalizeAudio(conn, msg, media, maxSeconds = null) {
   const sources = currentMedia(msg);
   const isAudio = sources.audio === media && sources.audioSource;
   const isVideo = sources.video === media && sources.videoSource;
@@ -184,9 +218,9 @@ async function normalizeAudio(conn, msg, media) {
   if (buffer.length > limit) {
     throw new Error((isVideo ? 'O vídeo' : 'O áudio') + ' excede o limite de ' + (isVideo ? '85 MB' : '20 MB') + '.');
   }
-  if (isAudio && validOpus(buffer, media.mimetype) && Number(media.seconds || 0) > 0 &&
+  if (!maxSeconds && isAudio && validOpus(buffer, media.mimetype) && Number(media.seconds || 0) > 0 &&
       Number(media.seconds) <= MAX_SECONDS && opusDuration(buffer)>0 && opusDuration(buffer)<=MAX_SECONDS) return buffer;
-  return transcodeAudio(buffer, isVideo ? 'vídeo' : 'áudio');
+  return transcodeAudio(buffer, isVideo ? 'vídeo' : 'áudio', maxSeconds || MAX_SECONDS);
 }
 function patchStickerEncoder() {
   const sticker = proto?.Message?.StickerMessage;
@@ -234,8 +268,8 @@ async function prepareSoundSticker(conn,msg,media,query) {
   if (sources.video && !query && media === sources.video) {
     const video = await getBuffer(conn,sources.videoSource);
     if (video.length>MAX_VIDEO) throw new Error('O vídeo excede 85 MB.');
-    audio = await transcodeAudio(video,'vídeo');
     visual = await visualFromBytes(video,true);
+    audio = await transcodeAudio(video,'vídeo',visualDuration(visual));
     return {visual,audio};
   }
   if (image) {
@@ -262,8 +296,9 @@ async function prepareSoundSticker(conn,msg,media,query) {
     const source = await music.resolveAudioSource(query);
     const {buffer} = await music.materializeAudioSource(source);
     if (!buffer?.length || buffer.length>MAX_AUDIO) throw new Error('Use um áudio de até 20 MB.');
-    audio = await transcodeAudio(buffer,'áudio');
-  } else audio = await normalizeAudio(conn,msg,media);
+    audio = await transcodeAudio(buffer,'áudio',visualDuration(visual) || MAX_SECONDS);
+  } else audio = await normalizeAudio(conn,msg,media,visualDuration(visual));
+
   return {visual,audio};
 }
 
@@ -380,5 +415,6 @@ async function autoHandler(conn, msg, from) {
 }
 module.exports = {
   isRegistered, metadata, registerSticker, removeSticker, viewSticker,
-  prepareSoundSticker, sendStickerAudio, loadAuto, setAuto, autoHandler, currentMedia
+  prepareSoundSticker, sendStickerAudio, loadAuto, setAuto, autoHandler, currentMedia,
+  webpAnimationDuration
 };
