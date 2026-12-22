@@ -178,14 +178,14 @@ function visualDuration(visual) {
   return seconds;
 }
 async function transcodeAudio(buffer, label, maxSeconds = MAX_SECONDS) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'solution-sticker-audio-'));
-  const input = path.join(dir, 'input.bin');
-  const output = path.join(dir, 'output.ogg');
   const seconds = Number(maxSeconds);
   if (!Number.isFinite(seconds) || seconds <= 0) {
     throw new Error('A duração do áudio precisa ser maior que zero.');
   }
   const limit = Math.min(MAX_SECONDS, seconds);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'solution-sticker-audio-'));
+  const input = path.join(dir, 'input.bin');
+  const output = path.join(dir, 'output.ogg');
   try {
     fs.writeFileSync(input, buffer);
     await runFile(process.env.FFMPEG_PATH || 'ffmpeg', [
@@ -416,5 +416,5 @@ async function autoHandler(conn, msg, from) {
 module.exports = {
   isRegistered, metadata, registerSticker, removeSticker, viewSticker,
   prepareSoundSticker, sendStickerAudio, loadAuto, setAuto, autoHandler, currentMedia,
-  webpAnimationDuration
+  webpAnimationDuration, transcodeAudio
 };
